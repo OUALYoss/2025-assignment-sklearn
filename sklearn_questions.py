@@ -82,6 +82,7 @@ class KNearestNeighbors(ClassifierMixin, BaseEstimator):
         self : instance of KNearestNeighbors
             The current instance of the classifier
         """
+        knn_classifier=0
         return self
 
     def predict(self, X):
