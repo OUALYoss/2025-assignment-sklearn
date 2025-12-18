@@ -82,7 +82,12 @@ class KNearestNeighbors(ClassifierMixin, BaseEstimator):
         self : instance of KNearestNeighbors
             The current instance of the classifier
         """
-        knn_classifier=0
+        X, y = validate_data(self, X, y)
+        if y.dtype.kind == 'f' and not np.array_equal(y, y.astype(int)):
+            raise ValueError("Unknown label type: continuous")
+        self.X_ = X
+        self.y_ = y
+        self.classes_ = np.unique(y)
         return self
 
     def predict(self, X):
@@ -98,7 +103,16 @@ class KNearestNeighbors(ClassifierMixin, BaseEstimator):
         y : ndarray, shape (n_test_samples,)
             Predicted class labels for each test data sample.
         """
-        y_pred = np.zeros(X.shape[0])
+        check_is_fitted(self)
+        X = validate_data(self, X, reset=False)
+        distances = pairwise_distances(X, self.X_)
+        nearest_indices = np.argsort(distances, axis=1)[:, :self.n_neighbors]
+
+        y_pred = np.empty(X.shape[0], dtype=self.y_.dtype)
+        for i, id in enumerate(nearest_indices):
+            neighbors_labels = self.y_[id]
+            unique, counts = np.unique(neighbors_labels, return_counts=True)
+            y_pred[i] = unique[np.argmax(counts)]
         return y_pred
 
     def score(self, X, y):
@@ -116,7 +130,7 @@ class KNearestNeighbors(ClassifierMixin, BaseEstimator):
         score : float
             Accuracy of the model computed for the (X, y) pairs.
         """
-        return 0.
+        return np.mean(self.predict(X) == y)
 
 
 class MonthlySplit(BaseCrossValidator):
@@ -156,7 +170,16 @@ class MonthlySplit(BaseCrossValidator):
         n_splits : int
             The number of splits.
         """
-        return 0
+        if self.time_col == 'index':
+            time_series = pd.Series(X.index)
+        else:
+            time_series = X[self.time_col]
+
+        if not pd.api.types.is_datetime64_any_dtype(time_series):
+            raise ValueError("time_col must be datetime")
+
+        months = time_series.dt.to_period('M').unique()
+        return len(months) - 1
 
     def split(self, X, y, groups=None):
         """Generate indices to split data into training and test set.
@@ -181,9 +204,18 @@ class MonthlySplit(BaseCrossValidator):
 
         n_samples = X.shape[0]
         n_splits = self.get_n_splits(X, y, groups)
+        if self.time_col == 'index':
+            time_series = pd.Series(X.index)
+        else:
+            time_series = X[self.time_col]
+
+        periods = time_series.dt.to_period('M')
+        unique_months = periods.sort_values().unique()
         for i in range(n_splits):
-            idx_train = range(n_samples)
-            idx_test = range(n_samples)
+            train_mask = periods == unique_months[i]
+            test_mask = periods == unique_months[i + 1]
+            idx_train = np.arange(n_samples)[train_mask]
+            idx_test = np.arange(n_samples)[test_mask]
             yield (
                 idx_train, idx_test
             )
